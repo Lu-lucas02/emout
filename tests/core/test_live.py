@@ -47,14 +47,6 @@ from = "potential"
 to = "viewer.phi"
 every = 10
 selection = {{ z = 2, x = [1, 5, 2] }}
-
-[[export.connections]]
-from = "nd1p"
-to = "viewer.mixed"
-
-[[export.connections]]
-from = "rho"
-to = "viewer.mixed"
 """
 IDS = (np.int64(40) << 48) + np.arange(7)  # differ only beyond the digits of a float64
 
@@ -74,7 +66,8 @@ class Message:
     """What CoToCoA hands over: read-only, first axis fastest, positions as floats."""
 
     def __init__(self, port, step, array, *, source, axes, form="grid", coordinates=None, offset=None, table=None):
-        self.port, self.step, self.time, self.source, self.form = port, step, step * DT, source, form
+        self.port, self.step, self.time, self.source_port, self.form = port, step, step * DT, source, form
+        self.reduce = None
         self.array = np.array(array, order="F")
         self.array.flags.writeable = False
         self.shape, self.axes, self.offset = self.array.shape, axes, offset
@@ -92,7 +85,7 @@ class Message:
         self.completed += 1
 
 
-def grid(port, step, *, name="phisp", select=None, reduce=None, source=None, dtype=None):
+def grid(port, step, *, name="phisp", select=None, reduce=None, dtype=None):
     """Extract a frame as a connection with ``selection`` and ``reduce`` does."""
     array, axes, coordinates = field(name, step), [], {}
     index = []
@@ -110,14 +103,11 @@ def grid(port, step, *, name="phisp", select=None, reduce=None, source=None, dty
         array = array[tuple(index)]
     if not axes:
         array, axes = np.reshape(array, (1,)), ["value"]
-    return Message(
-        port,
-        step,
-        np.asarray(array, dtype=dtype),
-        source=f"emses.{name}" if source is None else source,
-        axes=tuple(axes),
-        coordinates=coordinates,
+    message = Message(
+        port, step, np.asarray(array, dtype=dtype), source=name, axes=tuple(axes), coordinates=coordinates
     )
+    message.reduce = reduce and reduce[0]
+    return message
 
 
 def rows(port, step, dtype=float, columns=("x", "vx", "tid")):
@@ -125,7 +115,7 @@ def rows(port, step, dtype=float, columns=("x", "vx", "tid")):
     for values in table.values():
         values.flags.writeable = False
     array = np.stack([v.astype(dtype) for v in table.values()], axis=1)
-    return Message(port, step, array, source="emses.particles1", axes=("row", "column"), form="rows", table=table)
+    return Message(port, step, array, source="particles1", axes=("row", "column"), form="rows", table=table)
 
 
 @pytest.fixture
@@ -154,7 +144,7 @@ def cotocoa(monkeypatch):
 
         def __exit__(self, exc_type, exc, tb):
             if exc_type:
-                state.aborted = f"{exc_type.__name__}: {exc}"  # the real one ends the job here
+                state.aborted = f"{exc_type.__name__}: {exc}"  # the real one shows the traceback and ends the job
                 return
             assert not self.left and self.active.completed, "close before the end of the stream"
             state.closed += 1
@@ -299,7 +289,7 @@ def test_reduction_over_some_axes_keeps_the_others(run, cotocoa):
 
 def test_points_and_line(run, cotocoa):
     at = {"x": [0, 1.5, 3], "y": [1, 1, 1], "z": [4, 2, 0]}
-    message = Message("line", 7, [1.0, 2.0, 4.0], source="emses.potential", axes=("point",), coordinates=at)
+    message = Message("line", 7, [1.0, 2.0, 4.0], source="potential", axes=("point",), coordinates=at)
     (line,) = receive(cotocoa, message)
     unit = emout.Emout(run).unit
     assert isinstance(line, LiveValues)
@@ -322,6 +312,7 @@ def test_single_numbers(run, cotocoa):
     assert probe.val_si == saved.unit.phi.reverse(float(probe))
     assert [probe.x, probe.y, probe.z] == [4, 0, 3]
     assert float(top) == saved.nd1p[1].max() and top.name == "nd1p" and top.valunit.unit == "/cc"
+    assert (probe.reduce, top.reduce) == (None, "max")
     with pytest.raises(AttributeError, match="no position on the x axis"):
         top.x
 
@@ -354,9 +345,7 @@ def test_particles_without_rows_or_with_some_columns(run, cotocoa):
 def test_array_of_one_rank(run, cotocoa):
     """Context.send gives the place of the array by its offset instead of positions."""
     whole = field("phisp", 0)
-    piece = Message(
-        "phi", 0, whole[2:5, :, 1:3], source="emses.phisp", axes=("x", "y", "z"), form="array", offset=(2, 0, 1)
-    )
+    piece = Message("phi", 0, whole[2:5, :, 1:3], source="phisp", axes=("x", "y", "z"), form="array", offset=(2, 0, 1))
     (frame,) = receive(cotocoa, piece)
     assert_same_data(frame, emout.Emout(run).phisp[0, 1:3, :, 2:5])
 
@@ -371,12 +360,6 @@ def test_one_of_several_ports_is_an_error(run, cotocoa):
     with pytest.raises(RuntimeError, match="also gets other ports"):
         with emout.LiveData("viewer") as data:
             next(data.stream("phi"))
-
-
-@pytest.mark.parametrize("port, name", [("phi", "phisp"), ("mixed", "mixed"), ("other", "other")])
-def test_source_without_a_port_is_looked_up_in_the_input(run, cotocoa, port, name):
-    (frame,) = receive(cotocoa, grid(port, 0, source="emses"))
-    assert frame.name == name and (frame.valunit is not None) == (name == "phisp")
 
 
 def test_frame_is_completed_when_the_loop_moves_on(run, cotocoa):
@@ -397,7 +380,7 @@ def test_break_drops_the_rest_without_ending_the_job(run, cotocoa):
     assert all(m.completed for m in messages) and cotocoa.closed == 1 and cotocoa.aborted is None
 
 
-def test_exception_ends_the_job_and_shows_where(run, cotocoa, capsys):
+def test_exception_ends_the_job(run, cotocoa):
     cotocoa.messages = messages = [grid("phi", step) for step in range(3)]
     with pytest.raises(ZeroDivisionError):
         with emout.LiveData("viewer") as data:
@@ -405,7 +388,6 @@ def test_exception_ends_the_job_and_shows_where(run, cotocoa, capsys):
                 frame.step / 0
     assert cotocoa.aborted.startswith("ZeroDivisionError") and not cotocoa.closed
     assert not any(m.completed for m in messages)  # completing would wait for the other ranks
-    assert "frame.step / 0" in capsys.readouterr().err
 
 
 def test_without_unit_conversion(run, cotocoa):

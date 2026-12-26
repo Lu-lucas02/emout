@@ -82,11 +82,12 @@ Every type has these attributes.
 | `frame.step` | Step number of the simulation |
 | `frame.time` | Time in EMSES units (`step * dt`). `data.unit.t.reverse(frame.time)` gives seconds |
 | `frame.port` | Name of the port that received it. Only data of a running simulation has it |
+| `frame.reduce` | Operation of `reduce` (`"max"`, `"mean"`, …), or `None`. Only grid data of a running simulation has it |
 
 `step`, `time` and `t_si` (seconds) of `Data1d` to `Data3d` also work on data read from saved output.
 `t` counts the HDF5 outputs, so it has a fraction at a step that HDF5 does not save.
 
-The data does not tell the range of an axis that `reduce` removed, nor the operation (`max`, `mean`, …).
+The data does not tell the range of an axis that `reduce` removed.
 
 ## Particles
 

@@ -82,11 +82,12 @@ for frame in emout.Emout("output_dir").phisp[:, 64, :, :]:
 | `frame.step` | 計算の step 番号 |
 | `frame.time` | EMSES 単位の時刻（`step * dt`）。秒にするには `data.unit.t.reverse(frame.time)` |
 | `frame.port` | 受け取った port の名前。計算中のデータだけにあります |
+| `frame.reduce` | `reduce` の種類（`"max"`、`"mean"` など）。縮約していなければ `None`。計算中の格子の量だけにあります |
 
 `Data1d`〜`Data3d` の `step`、`time`、`t_si`（秒）は、保存済みの出力から読んだデータでも使えます。
 `t` は HDF5 の出力番号に合わせた値なので、HDF5 に出力しない step では小数になります。
 
-`reduce` で縮約した軸の範囲と、縮約の種類（`max` や `mean`）は、届いたデータからは分かりません。
+`reduce` で縮約した軸の範囲は、届いたデータからは分かりません。
 
 ## 粒子
 

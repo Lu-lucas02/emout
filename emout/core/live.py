@@ -11,7 +11,6 @@ simulation. Values that are not a slice of the grid arrive as
 from __future__ import annotations
 
 import re
-import traceback
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, Iterator, Optional, Union
@@ -38,8 +37,8 @@ class LiveValues:
     ``values`` are in EMSES units. One number is an array without dimensions,
     and ``float()`` returns it. ``coordinates`` has the position of each value
     in grid units by axis, without the axes that were reduced. ``name`` is the
-    name of the quantity in :class:`~emout.Emout`, e.g. ``phisp``, and ``time``
-    is in EMSES units.
+    name of the quantity in :class:`~emout.Emout`, e.g. ``phisp``, ``time`` is
+    in EMSES units, and ``reduce`` is the operation, e.g. ``max``, or ``None``.
     """
 
     values: np.ndarray
@@ -50,6 +49,7 @@ class LiveValues:
     step: int
     time: float
     port: str
+    reduce: Optional[str] = None
 
     def __array__(self, dtype=None, copy=None):
         return np.array(self.values, dtype=dtype)
@@ -169,14 +169,11 @@ class LiveData:
         return self
 
     def __exit__(self, exc_type, exc, tb) -> None:
-        if exc_type is not None:
-            # The job ends below, before Python would show where the error is.
-            traceback.print_exception(exc_type, exc, tb)
-        else:
+        if exc_type is None:
             self._complete()
             for message in self._context.receive():
                 message.complete()
-        self._context.__exit__(exc_type, exc, tb)
+        self._context.__exit__(exc_type, exc, tb)  # an exception is shown and ends the job here
 
     def stream(self, port: Optional[str] = None) -> Iterator:
         """Iterate over the data as it arrives, until the simulation ends.
@@ -215,15 +212,10 @@ class LiveData:
         name = self._quantity(message)
         return self._rows(message, name) if message.form == "rows" else self._grid(message, name)
 
-    def _quantity(self, message) -> str:
+    @staticmethod
+    def _quantity(message) -> str:
         """Return the name that the source of a message has in Emout."""
-        name = message.source.partition(".")[2]
-        if not name:
-            # The message only names the program; the input file has the rest.
-            toml = self._inspector.toml
-            connections = toml.to_dict().get("export", {}).get("connections", []) if toml is not None else []
-            sources = {c.get("from", "") for c in connections if c.get("to") == f"{self.name}.{message.port}"}
-            name = sources.pop().rpartition(".")[2] if len(sources) == 1 else message.port
+        name = message.source_port
         return re.sub(r"^particles(\d+)$", r"p\1", _ALIASES.get(name, name))
 
     def _rows(self, message, name: str) -> ParticleSnapshot:
@@ -254,6 +246,7 @@ class LiveData:
                 step=message.step,
                 time=message.time,
                 port=message.port,
+                reduce=message.reduce,
             )
 
         interval = output_interval(self.inp)
@@ -282,5 +275,5 @@ class LiveData:
             **slices,
         )
         frame._mark_values_derived()  # there is no file to read them from again
-        frame.port = message.port
+        frame.port, frame.reduce = message.port, message.reduce
         return frame
