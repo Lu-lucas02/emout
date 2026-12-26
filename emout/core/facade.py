@@ -20,7 +20,7 @@ from .data.griddata_series import GridDataSeries
 from .data.vector_data import VectorData2d, VectorData3d
 from .io.directory import DirectoryInspector
 from .io.grid import GridDataLoader
-from .units import build_name2unit_mapping
+from .units import build_name2unit_mapping, particle_units
 
 from .data.particle_data_series import ParticlesSeries
 
@@ -305,19 +305,7 @@ class Emout:
         ParticlesSeries
             Particle data series for the specified species.
         """
-        x_unit = self.unit.length
-        v_unit = self.unit.v
-
-        vunits = {
-            "x": x_unit,
-            "y": x_unit,
-            "z": x_unit,
-            "vx": v_unit,
-            "vy": v_unit,
-            "vz": v_unit,
-        }
-
-        return ParticlesSeries(self.directory, species=species, vunits=vunits)
+        return ParticlesSeries(self.directory, species=species, vunits=particle_units(self.unit))
 
     def __getattr__(self, name: str) -> Union[GridDataSeries, VectorData2d, VectorData3d]:
         """Dynamically resolve EMSES field names to data objects.

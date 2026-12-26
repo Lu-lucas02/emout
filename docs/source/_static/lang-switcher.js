@@ -15,6 +15,7 @@ const GUIDE_SLUGS = new Set([
   "plotting",
   "pyvista",
   "animation",
+  "live",
   "inp",
   "units",
   "boundaries",

@@ -143,8 +143,25 @@ class GridDataLoader:
             raise RuntimeError(f"Multiple matches for {pattern} in: {directory}")
         return matches[0]
 
+    def units(self, name: str) -> tuple:
+        """Return the unit translators of a field.
+
+        Parameters
+        ----------
+        name : str
+            Field name
+
+        Returns
+        -------
+        tuple of (UnitTranslator or None)
+            Translators of time, of the grid axes and of the values. All are
+            ``None`` without a unit conversion key.
+        """
+        if self.dir_inspector.unit is None:
+            return None, None, None
+        return tuple(self.name2unit_map.get(key, lambda out: None)(self.dir_inspector) for key in ("t", "axis", name))
+
     def _load_griddata(self, h5file_path: Path) -> GridDataSeries:
-        # Pick unit translators from name2unit when available
         """Build a GridDataSeries from an HDF5 file.
 
         Parameters
@@ -157,22 +174,12 @@ class GridDataLoader:
         GridDataSeries
             Grid time-series data initialised with unit information.
         """
-        unit = self.dir_inspector.unit
-        if unit is None:
-            tunit = None
-            axisunit = None
-            valunit = None
-        else:
-            # "t" and "axis" are always expected to have keys
-            tunit = self.name2unit_map.get("t", lambda out: None)(self.dir_inspector)
-            axisunit = self.name2unit_map.get("axis", lambda out: None)(self.dir_inspector)
-            # Actual value unit is extracted from the file name
-            base_name = h5file_path.name.replace("00_0000.h5", "")
-            valunit = self.name2unit_map.get(base_name, lambda out: None)(self.dir_inspector)
+        name = h5file_path.name.replace("00_0000.h5", "")
+        tunit, axisunit, valunit = self.units(name)
 
         series = GridDataSeries(
             h5file_path,
-            h5file_path.name.replace("00_0000.h5", ""),
+            name,
             tunit=tunit,
             axisunit=axisunit,
             valunit=valunit,

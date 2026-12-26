@@ -11,7 +11,7 @@
 - `README.md`（canonical, JA）⇔ `README.en.md`（mirror, EN）
 - `docs/source/index.rst`（canonical, JA）⇔ `docs/source/index.en.rst`（mirror, EN, `:orphan:`）
 - `docs/source/guide/*.ja.md`（canonical, JA）⇔ `docs/source/guide/*.md`（mirror, EN）
-  - `quickstart` / `plotting` / `pyvista` / `animation` / `inp` / `units` / `boundaries` / `backtrace` / `distributed` / `article`
+  - `quickstart` / `plotting` / `pyvista` / `animation` / `live` / `inp` / `units` / `boundaries` / `backtrace` / `distributed` / `article`
 
 `plugins/emout-context/references/` は上の README と guide の写しで、利用者に配る plugin に
 同梱される。元を変えたら同じ PR で写し直す（`cp`。sync の script は無い）。

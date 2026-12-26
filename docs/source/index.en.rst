@@ -18,6 +18,7 @@ emout
    guide/plotting
    guide/pyvista
    guide/animation
+   guide/live
    guide/inp
    guide/units
    guide/boundaries

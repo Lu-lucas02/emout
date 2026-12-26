@@ -210,6 +210,9 @@ class InpFile:
         object
             Namelist group (as ``AttrDict``) or parameter value.
         """
+        if key.startswith("__") or key in ("nml", "convkey"):
+            # copy and pickle look for these before the file is set up.
+            raise AttributeError(key)
         item = self[key]
         if isinstance(item, dict):
             return AttrDict(item)

@@ -520,6 +520,31 @@ class Data(np.ndarray):
         return self.axisunits[0].reverse(self.t)
 
     @property
+    def step(self) -> Union[int, np.ndarray]:
+        """Simulation step of the values.
+
+        Returns
+        -------
+        int or np.ndarray
+            One step for data of a single time, otherwise one per time index.
+        """
+        from emout.core.units import output_interval
+
+        steps = np.rint(self.t * output_interval(self.inp)).astype(int)
+        return int(steps[0]) if len(steps) == 1 and 0 not in self.slice_axes else steps
+
+    @property
+    def time(self) -> Union[float, np.ndarray]:
+        """Time of the values in EMSES units (``step * dt``). See :attr:`t_si` for seconds.
+
+        Returns
+        -------
+        float or np.ndarray
+            One time for data of a single time, otherwise one per time index.
+        """
+        return self.step * self.inp.dt
+
+    @property
     def val_si(self) -> "Data":
         """Field values converted to SI units.
 
@@ -775,7 +800,8 @@ class Data(np.ndarray):
         """Reconstruct a GridDataSeries[index]-style tuple from slices."""
         result = []
         for axis, s in enumerate(self.slices):
-            if axis not in self.slice_axes and len(range(*utils.slice2tuple(s))) == 1:
+            if axis not in self.slice_axes and len(np.arange(*utils.slice2tuple(s))) == 1:
+                # The time of a live frame may lie between two saved outputs.
                 result.append(s.start)
             elif not range(*utils.slice2tuple(s)):
                 result.append(slice(0, 0, 1))

@@ -16,6 +16,7 @@ emout
    guide/plotting.ja
    guide/pyvista.ja
    guide/animation.ja
+   guide/live.ja
    guide/inp.ja
    guide/units.ja
    guide/boundaries.ja

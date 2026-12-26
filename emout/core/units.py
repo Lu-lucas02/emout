@@ -53,6 +53,45 @@ def build_name2unit_mapping(max_ndp: int = 9) -> RegexDict:
     return RegexDict(mapping)
 
 
+def output_interval(inp) -> int:
+    """Return the number of steps from one saved field output to the next.
+
+    EMSES reads ``field_output_interval`` as another name of ``ifdiag`` and
+    uses 1 when neither is given. 0 saves no fields; time is then counted in
+    steps.
+
+    Parameters
+    ----------
+    inp : InpFile
+        Input parameters
+
+    Returns
+    -------
+    int
+        Interval in steps.
+    """
+    for name in ("ifdiag", "field_output_interval"):
+        if name in inp:
+            return inp[name] or 1
+    return 1
+
+
+def particle_units(unit) -> dict[str, UnitTranslator]:
+    """Return the unit translators of the particle components.
+
+    Parameters
+    ----------
+    unit : Units
+        Unit translators of the simulation
+
+    Returns
+    -------
+    dict
+        Translators of the positions and velocities. ``tid`` has no unit.
+    """
+    return {**dict.fromkeys(("x", "y", "z"), unit.length), **dict.fromkeys(("vx", "vy", "vz"), unit.v)}
+
+
 def t_unit(out: Emout) -> UnitTranslator:
     """tの単位変換器を生成する.
 
@@ -66,7 +105,7 @@ def t_unit(out: Emout) -> UnitTranslator:
     UnitTranslator
         tの単位変換器
     """
-    return (out.unit.t * UnitTranslator(out.inp.ifdiag * out.inp.dt, 1)).set_name("t", unit="s")
+    return (out.unit.t * UnitTranslator(output_interval(out.inp) * out.inp.dt, 1)).set_name("t", unit="s")
 
 
 def wpet_unit(out: Emout) -> UnitTranslator:
@@ -86,7 +125,7 @@ def wpet_unit(out: Emout) -> UnitTranslator:
     UnitTranslator
         wpe * tの単位変換器
     """
-    return UnitTranslator(out.inp.wp[0] * out.inp.ifdiag * out.inp.dt, 1, name="wpe * t", unit="")
+    return UnitTranslator(out.inp.wp[0] * output_interval(out.inp) * out.inp.dt, 1, name="wpe * t", unit="")
 
 
 def wpit_unit(out: Emout) -> UnitTranslator:
@@ -106,7 +145,7 @@ def wpit_unit(out: Emout) -> UnitTranslator:
     UnitTranslator
         wpi * tの単位変換器
     """
-    return UnitTranslator(out.inp.wp[1] * out.inp.ifdiag * out.inp.dt, 1, name="wpi * t", unit="")
+    return UnitTranslator(out.inp.wp[1] * output_interval(out.inp) * out.inp.dt, 1, name="wpi * t", unit="")
 
 
 def none_unit(out: Emout) -> UnitTranslator:
