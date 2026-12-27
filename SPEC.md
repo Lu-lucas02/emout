@@ -86,6 +86,8 @@
 - `break` では計算を止めず、`with` の外へ出た例外はジョブ全体を止める。
 - `emout.LiveApp(name)` は、同じ frame を登録した関数とクラスに渡す。受け手のプロセス数によらず、クラスの object は 1 つで、
   step の順に呼ばれ、`run()` から戻るのは 1 プロセスだけ。
+- `LiveApp.provide(port)` を付けた関数・メソッドは、`LiveRequest`（step・時刻・形・格子の位置）を受け取り、EMSES 単位の値を返す。
+  EMSES の `[[export.inputs]]` がその値を計算に使う。
 
 ### 3.5 `InpFile`
 

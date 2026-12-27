@@ -6,7 +6,8 @@ arrive as :class:`~emout.core.data.data.Data1d` to ``Data3d`` and particles as
 ``ParticleSnapshot``, so the same analysis works during and after the
 simulation. Values that are not a slice of the grid arrive as
 :class:`LiveValues`. :class:`LiveApp` gives the same data to functions and
-objects, which it distributes over the processes of the program.
+objects, which it distributes over the processes of the program, and lets
+them compute values that the simulation uses.
 """
 
 from __future__ import annotations
@@ -14,7 +15,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Dict, Iterator, Optional, Union
+from typing import Any, Callable, Dict, Iterator, Optional, Tuple, Union
 
 import numpy as np
 
@@ -29,41 +30,13 @@ from .io.grid import GridDataLoader
 from .units import output_interval, particle_units
 
 _ALIASES = {"potential": "phisp"}
+_NEWER_COTOCOA = (
+    "needs a newer cotocoa: pip install --force-reinstall --no-deps git+https://github.com/Nkzono99/cotocoa.git"
+)
 
 
-@dataclass
-class LiveValues:
-    """Values at points or along a line, or one number for the whole grid.
-
-    ``values`` are in EMSES units. One number is an array without dimensions,
-    and ``float()`` returns it. ``coordinates`` has the position of each value
-    in grid units by axis, without the axes that were reduced. ``name`` is the
-    name of the quantity in :class:`~emout.Emout`, e.g. ``phisp``, ``time`` is
-    in EMSES units, and ``reduce`` is the operation, e.g. ``max``, or ``None``.
-    """
-
-    values: np.ndarray
-    name: str
-    valunit: Optional[Any]
-    axisunit: Optional[Any]
-    coordinates: Dict[str, np.ndarray]
-    step: int
-    time: float
-    port: str
-    reduce: Optional[str] = None
-
-    def __array__(self, dtype=None, copy=None):
-        return np.array(self.values, dtype=dtype)
-
-    def __float__(self) -> float:
-        return float(self.values)
-
-    @property
-    def val_si(self) -> np.ndarray:
-        """Values in SI units."""
-        if self.valunit is None:
-            raise ValueError("valunit is not set.")
-        return self.valunit.reverse(self.values)
+class _Positions:
+    """Positions by axis, as ``coordinates`` has them in grid units."""
 
     def _position(self, axis: str) -> np.ndarray:
         if axis not in self.coordinates:
@@ -101,6 +74,61 @@ class LiveValues:
         return self.axisunit.reverse(self.z)
 
 
+@dataclass
+class LiveValues(_Positions):
+    """Values at points or along a line, or one number for the whole grid.
+
+    ``values`` are in EMSES units. One number is an array without dimensions,
+    and ``float()`` returns it. ``coordinates`` has the position of each value
+    in grid units by axis, without the axes that were reduced. ``name`` is the
+    name of the quantity in :class:`~emout.Emout`, e.g. ``phisp``, ``time`` is
+    in EMSES units, and ``reduce`` is the operation, e.g. ``max``, or ``None``.
+    """
+
+    values: np.ndarray
+    name: str
+    valunit: Optional[Any]
+    axisunit: Optional[Any]
+    coordinates: Dict[str, np.ndarray]
+    step: int
+    time: float
+    port: str
+    reduce: Optional[str] = None
+
+    def __array__(self, dtype=None, copy=None):
+        return np.array(self.values, dtype=dtype)
+
+    def __float__(self) -> float:
+        return float(self.values)
+
+    @property
+    def val_si(self) -> np.ndarray:
+        """Values in SI units."""
+        if self.valunit is None:
+            raise ValueError("valunit is not set.")
+        return self.valunit.reverse(self.values)
+
+
+@dataclass
+class LiveRequest(_Positions):
+    """The value that the simulation needs from a function marked with :meth:`LiveApp.provide`.
+
+    ``name`` is the name of the value in EMSES, e.g. ``e0``. ``step`` and
+    ``time``, in EMSES units, are those for which it will be used. The answer
+    has the shape ``shape``. For values on the grid, ``axes`` names the axes
+    of the answer, and ``coordinates`` has the grid points along each of them.
+    """
+
+    name: str
+    port: str
+    step: int
+    time: float
+    shape: Tuple[int, ...]
+    axes: Tuple[str, ...]
+    coordinates: Dict[str, np.ndarray]
+    axisunit: Optional[Any]
+
+
 class _LiveInput:
     """The input file of the running simulation, and frames made from messages."""
 
@@ -133,7 +161,22 @@ class _LiveInput:
 
     def _frame(self, message):
         name = self._quantity(message)
+        if message.array is None:
+            return self._request(message)
         return self._rows(message, name) if message.form == "rows" else self._grid(message, name)
+
+    def _request(self, message) -> LiveRequest:
+        axes = message.axes if set(message.axes) <= set("xyz") else ()
+        return LiveRequest(
+            name=message.source_port,
+            port=message.port,
+            step=message.step,
+            time=message.time,
+            shape=message.shape,
+            axes=message.axes,
+            coordinates={a: o + np.arange(n) for a, o, n in zip(axes, message.offset, message.shape)},
+            axisunit=self._loader.units("phisp")[1],
+        )
 
     @staticmethod
     def _quantity(message) -> str:
@@ -278,6 +321,8 @@ class LiveData(_LiveInput):
         self._complete()
         for message in self._context.receive(port):
             self._message = message
+            if message.array is None:
+                raise RuntimeError(f"the simulation takes {message.source_port} from {message.port}: use emout.LiveApp")
             yield self._frame(message)
             self._complete()
 
@@ -331,10 +376,7 @@ class LiveApp(_LiveInput):
         try:
             from cotocoa import App
         except ImportError as exc:
-            raise ImportError(
-                "emout.LiveApp needs a newer cotocoa: "
-                "pip install --force-reinstall --no-deps git+https://github.com/Nkzono99/cotocoa.git"
-            ) from exc
+            raise ImportError(f"emout.LiveApp {_NEWER_COTOCOA}") from exc
         self._app = App(name, frame=self._frame, queue=queue)
 
     def each(self, *ports: str) -> Callable:
@@ -364,6 +406,19 @@ class LiveApp(_LiveInput):
             method gets the step and what the function returned.
         """
         return self._app.on(*sources)
+
+    def provide(self, port: str) -> Callable:
+        """Mark a function or a method that computes a value for the simulation, as a decorator.
+
+        ``[[export.inputs]]`` connects ``port`` to a value of the simulation.
+        The function gets a :class:`LiveRequest` and returns the value in
+        EMSES units, e.g. ``app.unit.E.trans(field_si)``. A method of a
+        registered class has seen everything that the simulation sent before
+        it asked.
+        """
+        if not hasattr(self._app, "provide"):
+            raise ImportError(f"emout.LiveApp.provide {_NEWER_COTOCOA}")
+        return self._app.provide(port)
 
     def run(self) -> list:
         """Handle everything until the simulation ends.

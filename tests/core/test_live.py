@@ -76,6 +76,7 @@ class Message:
         self.grid_shape, self.grid_axes = ((NX + 1, NY + 1, NZ + 1), ("x", "y", "z")) if grid else ((), ())
         self.table, self.columns = table, tuple(table or ())
         self.completed = 0
+        self.answer = None
 
     def column(self, name):
         return self.table[name]
@@ -118,6 +119,13 @@ def rows(port, step, dtype=float, columns=("x", "vx", "tid")):
     return Message(port, step, array, source="particles1", axes=("row", "column"), form="rows", table=table)
 
 
+def question(port, step, *, name="e0", shape=(3,), axes=("axis0",), offset=(0,)):
+    """Ask for a value: a message without an array."""
+    message = Message(port, step, np.empty(shape), source=name, axes=axes, form="array", offset=offset)
+    message.array = None
+    return message
+
+
 @pytest.fixture
 def cotocoa(monkeypatch):
     """Replace the package. ``state.messages`` is what the simulation sends."""
@@ -158,6 +166,9 @@ def cotocoa(monkeypatch):
         def each(self, *ports):
             return lambda function: self.handlers.append((ports, function)) or function
 
+        def provide(self, port):
+            return self.each(port)
+
         @staticmethod
         def on(*sources):
             return lambda method: setattr(method, "sources", sources) or method
@@ -172,9 +183,9 @@ def cotocoa(monkeypatch):
             for message in state.messages:
                 for ports, handler in self.handlers:
                     if message.port in ports:
-                        handler(self.frame(message))
+                        message.answer = handler(self.frame(message))
                 message.complete()
-            return [self.object.finish()]
+            return [self.object.finish()] if hasattr(self, "object") else []
 
     module = ModuleType("cotocoa")
     module.Context, module.App = Context, App
@@ -476,6 +487,41 @@ def test_app_gives_the_frames_of_live_data(run, cotocoa):
     saved = emout.Emout(run).phisp
     for frame, index in zip(drawn, (1, 2)):
         assert_same_data(frame, saved[index, 2])
+
+
+def test_app_gives_values_to_the_simulation(run, cotocoa):
+    part = question("model_phi", 5, name="phi", shape=(3, 1, 2), axes=("x", "y", "z"), offset=(2, 5, 0))
+    cotocoa.messages = [question("wave", 4), part]
+    app = emout.LiveApp("viewer")
+
+    @app.provide("wave")
+    def wave(now):
+        assert (now.name, now.port, now.step, now.time, now.shape) == ("e0", "wave", 4, 4 * DT, (3,))
+        assert now.coordinates == {}
+        with pytest.raises(AttributeError, match="no position on the x axis"):
+            now.x
+        return app.unit.E.trans(np.array([2.0, 0, 0]))
+
+    @app.provide("model_phi")
+    def potential(now):
+        assert now.axes == ("x", "y", "z") and now.shape == (3, 1, 2)
+        np.testing.assert_array_equal(now.x, [2, 3, 4])
+        np.testing.assert_array_equal(now.y, [5])
+        np.testing.assert_allclose(now.z_si, [0, 0.5])
+        return now.x[:, None, None] + now.z
+
+    app.run()
+    np.testing.assert_allclose(app.unit.E.reverse(cotocoa.messages[0].answer), [2, 0, 0])
+    np.testing.assert_array_equal(part.answer[:, 0], [[2, 3], [3, 4], [4, 5]])
+
+
+def test_values_for_the_simulation_need_an_app(run, cotocoa, monkeypatch):
+    cotocoa.messages = [question("wave", 4)]
+    with pytest.raises(RuntimeError, match="takes e0 from wave: use emout.LiveApp"):
+        receive(cotocoa, *cotocoa.messages)
+    monkeypatch.delattr(sys.modules["cotocoa"].App, "provide")
+    with pytest.raises(ImportError, match="newer cotocoa"):
+        emout.LiveApp("viewer").provide("wave")
 
 
 def test_app_needs_a_cotocoa_that_has_it(run, cotocoa, monkeypatch):

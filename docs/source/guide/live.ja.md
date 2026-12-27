@@ -203,6 +203,53 @@ ranks = 5
 登録の決まりと、計算を待たせずに溜めておける数（`queue`）は、
 [CoToCoA の App](https://github.com/Nkzono99/cotocoa/blob/main/docs/APP.md) と同じです。
 
+## モデルの値を計算に入れる
+
+EMSES は、外から加える電場・磁場を別のプログラムに step ごとに計算させられます
+（[EMSES の説明](https://github.com/Nkzono99/MPIEMSES3D/blob/main/docs/DataExport.md)）。
+`plasma.toml` の `[[export.inputs]]` に書いた名前を `@app.provide` に付け、値を返します。
+
+```toml
+[[export.inputs]]
+from = "model.wave"
+to = "e0"
+```
+
+```python
+import numpy as np
+import emout
+
+app = emout.LiveApp("model")
+
+@app.provide("wave")
+def wave(now):
+    t = app.unit.t.reverse(now.time)                       # [s]
+    ex = 10.0 * np.cos(2 * np.pi * 1e4 * t)                # [V/m]
+    return app.unit.E.trans(np.array([ex, 0.0, 0.0]))      # In EMSES units
+
+app.run()
+```
+
+- **返す値は EMSES 単位**です。SI の値は、`app.unit.E.trans(...)`（磁場は `app.unit.B.trans(...)`）で直します。
+- `now.step` と `now.time` は、値が使われる step と時刻（EMSES 単位）です。`now.shape` は返す配列の形です。
+- 送られてきたデータを見て値を決めるときは、クラスのメソッドに `@app.on` と `@app.provide` を付けます。
+  `provide` のメソッドが呼ばれるまでに、それより前の step のデータはすべて `on` のメソッドに渡っています。
+- `plasma.toml` でつないでいない名前を登録すると、その名前を挙げて止まります。
+- `LiveData` では答えられません。
+
+場所で変わる場は、格子点の電位（`to = "phisp"`）か、電場・磁場の成分（`ex` など）で返します。
+`now.x`, `now.y`, `now.z` は格子点の位置（格子単位）で、`now.axes` は返す配列の軸の順です。
+
+```python
+@app.provide("wave")                                        # to = "phisp"
+def wave(now):
+    z = app.unit.length.reverse(now.z)                     # [m]
+    phi = 0.1 * np.sin(2 * np.pi * z / 5.0)                # [V]
+    return app.unit.phi.trans(phi)[None, None, :]          # (x, y, z)
+```
+
+長さ 1 の軸には、同じ値が繰り返されます。
+
 ## 1 つのデータを複数プロセスで分担する
 
 `LiveData` では、`ranks` を 2 以上にすると、すべての rank に同じデータが届きます。`data.comm` は、このプログラムの rank だけを含む
