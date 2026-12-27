@@ -116,7 +116,9 @@ class LiveRequest(_Positions):
     ``name`` is the name of the value in EMSES, e.g. ``e0``. ``step`` and
     ``time``, in EMSES units, are those for which it will be used. The answer
     has the shape ``shape``. For values on the grid, ``axes`` names the axes
-    of the answer, and ``coordinates`` has the grid points along each of them.
+    of the answer, and ``coordinates`` has the grid points along each axis of
+    the grid. With a ``selection``, these are the selected ones: an axis at a
+    single point has only this one, and is not among ``axes``.
     """
 
     name: str
@@ -166,7 +168,8 @@ class _LiveInput:
         return self._rows(message, name) if message.form == "rows" else self._grid(message, name)
 
     def _request(self, message) -> LiveRequest:
-        axes = message.axes if set(message.axes) <= set("xyz") else ()
+        # cotocoa without selections of inputs asks for the whole grid and gives no positions.
+        positions = message.coordinates or {a: np.arange(n) for a, n in zip(message.axes, message.shape)}
         return LiveRequest(
             name=message.source_port,
             port=message.port,
@@ -174,7 +177,7 @@ class _LiveInput:
             time=message.time,
             shape=message.shape,
             axes=message.axes,
-            coordinates={a: o + np.arange(n) for a, o, n in zip(axes, message.offset, message.shape)},
+            coordinates={a: np.asarray(at, dtype=int) for a, at in positions.items() if a in ("x", "y", "z")},
             axisunit=self._loader.units("phisp")[1],
         )
 

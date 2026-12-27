@@ -119,9 +119,11 @@ def rows(port, step, dtype=float, columns=("x", "vx", "tid")):
     return Message(port, step, array, source="particles1", axes=("row", "column"), form="rows", table=table)
 
 
-def question(port, step, *, name="e0", shape=(3,), axes=("axis0",), offset=(0,)):
-    """Ask for a value: a message without an array."""
+def question(port, step, *, name="e0", shape=(3,), axes=("axis_0",), coordinates=None):
+    """Ask for a value: a message without an array. Without coordinates, as cotocoa did before selections of inputs."""
+    offset = (0,) * len(shape)
     message = Message(port, step, np.empty(shape), source=name, axes=axes, form="array", offset=offset)
+    message.coordinates = {axis: np.asarray(at, dtype=float) for axis, at in (coordinates or {}).items()}
     message.array = None
     return message
 
@@ -489,9 +491,12 @@ def test_app_gives_the_frames_of_live_data(run, cotocoa):
         assert_same_data(frame, saved[index, 2])
 
 
-def test_app_gives_values_to_the_simulation(run, cotocoa):
-    part = question("model_phi", 5, name="phi", shape=(3, 1, 2), axes=("x", "y", "z"), offset=(2, 5, 0))
-    cotocoa.messages = [question("wave", 4), part]
+@pytest.mark.parametrize("positions", [{"axis_0": [0, 1, 2]}, None])
+def test_app_gives_values_to_the_simulation(run, cotocoa, positions):
+    at = {"x": [2, 3, 4], "y": [5], "z": [0, 1]}
+    part = question("model_phi", 5, name="phi", shape=(3, 2), axes=("x", "z"), coordinates=at)
+    whole = question("all_phi", 5, name="phi", shape=(3, 1, 2), axes=("x", "y", "z"))
+    cotocoa.messages = [question("wave", 4, coordinates=positions), part, whole]
     app = emout.LiveApp("viewer")
 
     @app.provide("wave")
@@ -504,15 +509,22 @@ def test_app_gives_values_to_the_simulation(run, cotocoa):
 
     @app.provide("model_phi")
     def potential(now):
-        assert now.axes == ("x", "y", "z") and now.shape == (3, 1, 2)
+        assert now.axes == ("x", "z") and now.shape == (3, 2)
         np.testing.assert_array_equal(now.x, [2, 3, 4])
         np.testing.assert_array_equal(now.y, [5])
         np.testing.assert_allclose(now.z_si, [0, 0.5])
+        assert now.x.dtype.kind == "i"
+        return now.x[:, None] + now.z
+
+    @app.provide("all_phi")
+    def everywhere(now):
+        assert {axis: list(at) for axis, at in now.coordinates.items()} == {"x": [0, 1, 2], "y": [0], "z": [0, 1]}
         return now.x[:, None, None] + now.z
 
     app.run()
     np.testing.assert_allclose(app.unit.E.reverse(cotocoa.messages[0].answer), [2, 0, 0])
-    np.testing.assert_array_equal(part.answer[:, 0], [[2, 3], [3, 4], [4, 5]])
+    np.testing.assert_array_equal(part.answer, [[2, 3], [3, 4], [4, 5]])
+    np.testing.assert_array_equal(whole.answer[:, 0], [[0, 1], [1, 2], [2, 3]])
 
 
 def test_values_for_the_simulation_need_an_app(run, cotocoa, monkeypatch):
