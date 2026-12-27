@@ -1,0 +1,186 @@
+# 計算中のデータ（`emout.LiveData`）
+
+`emout.LiveData` は、動いている EMSES から届くデータを、計算後の HDF5 と同じ型で受け取ります。
+同じ解析関数を、計算中のデータにも保存済みの出力にも使えます。
+
+## 必要なもの
+
+- `plasma.toml` の `[export]` に対応した [EMSES](https://github.com/Nkzono99/MPIEMSES3D)
+- Python 3.10 以上と、受け取りに使う [CoToCoA](https://github.com/Nkzono99/cotocoa) 0.4.0 以上（PyPI には無いので GitHub から入れます）
+
+```bash
+pip install git+https://github.com/Nkzono99/cotocoa.git
+export COTOCOA_LIBRARY=/path/to/cotocoa/build/libcotocoa.so
+```
+
+`libcotocoa.so` と mpi4py は、EMSES と同じ MPI でビルドします。手順は
+[CoToCoA のインストール](https://github.com/Nkzono99/cotocoa/blob/main/docs/INSTALL.md)を見てください。
+
+## クイックスタート
+
+`plasma.toml` に、受け取るプログラムと、送る量を書きます。
+
+```toml
+[export.programs.viewer]
+command = "python viewer.py"
+ranks = 1
+
+[[export.connections]]
+from = "phisp"        # EMSES field
+to = "viewer.phi"     # program.port
+every = 100
+selection = { z = 64 }
+```
+
+`viewer.py` は、`plasma.toml` と同じディレクトリに置きます。
+
+```python
+import emout
+
+def plot(frame):
+    frame.plot(savefilename=f"phi_{frame.step:08d}.png")
+
+with emout.LiveData("viewer") as data:
+    for frame in data.stream("phi"):
+        plot(frame)
+```
+
+EMSES を実行すると `viewer.py` も一緒に起動し、計算が終わると `for` ループも終わります。
+`LiveData` の引数は `[export.programs]` に書いた名前です。
+
+`frame` は `emout.Emout("output_dir").phisp[t, 64, :, :]` と同じ `Data2d` です。
+計算後は、同じ関数を保存済みの出力に使えます。
+
+```python
+for frame in emout.Emout("output_dir").phisp[:, 64, :, :]:
+    plot(frame)
+```
+
+## 届くデータの型
+
+型は `[[export.connections]]` の取り出し方で決まります。
+
+| 取り出し方 | 型 | 計算後の同じもの（`p = data.phisp`） |
+| --- | --- | --- |
+| 指定なし | `Data3d` | `p[t]` |
+| `selection = { x = [10, 50, 2] }`（範囲と間隔） | `Data3d` | `p[t, :, :, 10:51:2]` |
+| `selection = { z = 64 }` | `Data2d` | `p[t, 64, :, :]` |
+| `selection = { y = 32, z = 64 }` | `Data1d` | `p[t, 64, 32, :]` |
+| `reduce = { op = "mean", over = ["z"] }` | 残った軸の `Data1d` / `Data2d` | `p[:].mean(axis="z", keep_metadata=True)[t]` |
+| 粒子（`from = "particles1"`） | `ParticleSnapshot` | `data.p1[t]` |
+| `points`、`line` | `LiveValues` | なし |
+| 3 軸とも固定した `selection`、`reduce = "max"` など全体の縮約 | `LiveValues` | 1 つの値 |
+
+配列の軸順序は、計算後と同じ `(z, y, x)` です。`dtype = "float32"` とした量は `float32` で届きます。
+届いた配列は、取っておいても、書き換えても構いません。
+
+どの型にも次の属性があります。
+
+| 属性 | 内容 |
+| --- | --- |
+| `frame.name` | `Emout` での量の名前（`phisp`、`nd1p`、`p1` など） |
+| `frame.step` | 計算の step 番号 |
+| `frame.time` | EMSES 単位の時刻（`step * dt`）。秒にするには `data.unit.t.reverse(frame.time)` |
+| `frame.port` | 受け取った port の名前。計算中のデータだけにあります |
+| `frame.reduce` | `reduce` の種類（`"max"`、`"mean"` など）。縮約していなければ `None`。計算中の格子の量だけにあります |
+
+`Data1d`〜`Data3d` の `step`、`time`、`t_si`（秒）は、保存済みの出力から読んだデータでも使えます。
+`t` は HDF5 の出力番号に合わせた値なので、HDF5 に出力しない step では小数になります。
+
+`reduce` で縮約した軸の範囲は、届いたデータからは分かりません。
+
+## 粒子
+
+```python
+with emout.LiveData("viewer") as data:
+    for electrons in data.stream("electrons"):
+        electrons.vx.val_si.to_series().hist(bins=200)
+        electrons.xvx()                      # Phase space (x, vx)
+        fast = electrons.tid.values[abs(electrons.vx.values) > 10]
+```
+
+`columns` で列を絞ると、その列だけが入ります。`tid.values` は 64-bit 整数です。
+
+## 点・線・1 つの値
+
+`LiveValues` は、値 `values` と `val_si`、格子上の位置 `x`、`y`、`z` と `x_si`、`y_si`、`z_si` を持ちます。
+
+```python
+import matplotlib.pyplot as plt
+
+times, tops = [], []
+with emout.LiveData("viewer") as data:
+    for frame in data.stream():
+        if frame.port == "line":
+            plt.plot(frame.z_si, frame.val_si)
+        elif frame.port == "top":            # reduce = "max"
+            times.append(data.unit.t.reverse(frame.time))
+            tops.append(float(frame.val_si))
+```
+
+値が 1 つのときは `float(frame)` で取り出せます。縮約した軸の位置はありません。
+
+## 複数の port
+
+port が 2 つ以上あるプログラムでは、`stream()` に port を指定しないで受け取り、`frame.port` で分けます。
+届く順序は決まっていないので、組にして使う量は `step` でそろえます。
+1 つの port には 1 つの量だけを送ってください。違う量を混ぜると、名前と単位が決まりません。
+
+```python
+parts = {}
+with emout.LiveData("viewer") as data:
+    for frame in data.stream():              # Ports ex and ez
+        parts.setdefault(frame.step, {})[frame.port] = frame
+        if len(parts[frame.step]) == 2:
+            pair = parts.pop(frame.step)
+            emout.VectorData2d([pair["ex"], pair["ez"]], name="exz").plot()
+```
+
+## EMSES を待たせない・止めない
+
+- **処理が遅いと EMSES が待ちます。** 1 つ分の処理は、`for` ループが次へ進むときに終わったことになります。
+  重い処理は `every` を大きくするか、`with` の外で行ってください。
+- **`break` しても EMSES は続きます。** `with` を抜けるときに残りのデータを受け取って捨てるので、
+  `with` の次の行へ進むのは計算が終わった後です。`with` の中でもう一度 `stream()` を呼ぶと、続きから受け取ります。
+- **例外が `with` の外へ出ると、EMSES を含むジョブ全体が止まります。** 描画の失敗などで計算を止めたくない処理は、
+  ループの中で `try` / `except` してください。
+
+```python
+with emout.LiveData("viewer") as data:
+    for frame in data.stream("phi"):
+        try:
+            plot(frame)
+        except Exception as error:
+            print(f"step {frame.step}: {error}")
+```
+
+## 複数プロセスで解析する
+
+`ranks` を 2 以上にすると、すべての rank に同じデータが届きます。`data.comm` は、このプログラムの rank だけを含む
+mpi4py の communicator です。すべての rank で同じループを回し、`break` も同じ所で行ってください。
+
+```python
+with emout.LiveData("viewer") as data:
+    rank, size = data.comm.Get_rank(), data.comm.Get_size()
+    for frame in data.stream("volume"):
+        part = frame[rank::size].val_si.sum()
+        total = data.comm.reduce(part)
+```
+
+## 入力ファイル
+
+単位変換には、作業ディレクトリの `plasma.toml` または `plasma.inp` を使います。
+別の場所や名前なら、`Emout` と同じ引数で指定します。
+
+```python
+emout.LiveData("viewer", "/path/to/run")
+emout.LiveData("viewer", input_path="/path/to/run/case1.toml")
+```
+
+単位変換のキーが無い入力では、`Emout` と同じく EMSES 単位のまま描画します。
+
+## 関連ページ
+
+- [プロット](plotting.ja.md)
+- [単位変換](units.ja.md)
+- [クイックスタート](quickstart.ja.md)

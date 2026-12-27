@@ -16,6 +16,7 @@ emout でできること:
 - データの次元に応じて最適な表示を自動選択する 1D / 2D / 3D プロット
 - `!!key dx=...,to_c=...` ヘッダーから自動生成される EMSES ⇄ SI 単位変換（30 種以上の物理量に対応）
 - EMSES の finbound 境界形状を Python オブジェクトとして操作できる API
+- 計算中の EMSES から届くデータを、保存済みの出力と同じ型で受け取る `LiveData`
 
 ---
 
@@ -124,6 +125,7 @@ data.phisp[-1].to_vtk("phisp.vti", ordering="vtk", coordinates="grid")
 | **境界メッシュ** | `data.boundaries.mesh()`, `plot_surfaces` へのオーバーレイ | [→ 境界メッシュ](https://nkzono99.github.io/emout/guide/boundaries.ja.html) |
 | **バックトレース** | `data.trace.forward(...)`, `data.backtrace.get_probabilities(...)` | [→ バックトレース](https://nkzono99.github.io/emout/guide/backtrace.ja.html) |
 | **3D (PyVista)** | `plot3d(mode="box"/"stream"/"quiver")` | [→ PyVista 可視化](https://nkzono99.github.io/emout/guide/pyvista.ja.html) |
+| **計算中のデータ** | `emout.LiveData("viewer")` で、動いている EMSES のデータを保存済みの出力と同じ型で受け取る | [→ 計算中のデータ](https://nkzono99.github.io/emout/guide/live.ja.html) |
 
 ---
 
@@ -167,6 +169,16 @@ data.phisp[-1].plot_surfaces(               # フィールド上にオーバー�
 ```python
 p4 = data.p4                               # 種4
 p4.vx[0].val_si.to_series().hist(bins=200)  # 速度分布
+```
+
+### 計算中のデータ
+
+`plasma.toml` の `[export]` で選んだ量を、計算の途中で受け取ります（要 [CoToCoA](https://github.com/Nkzono99/cotocoa)）。
+
+```python
+with emout.LiveData("viewer") as data:       # Program name in [export.programs]
+    for frame in data.stream("phi"):          # Data2d for selection = { z = 64 }
+        frame.plot(savefilename=f"phi_{frame.step:08d}.png")
 ```
 
 <details>

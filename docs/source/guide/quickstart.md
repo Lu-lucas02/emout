@@ -41,7 +41,10 @@ Each HDF5-backed attribute is a time-series object. Indexing by timestep returns
 len(data.phisp)       # Number of timesteps
 data.phisp[0].shape   # (nz, ny, nx)
 data.phisp[-1]        # Last timestep
+data.phisp[-1].step   # Step number of the simulation (.t_si is the time in s)
 ```
+
+Data of a running simulation comes in the same types ([Data of a Running Simulation](live.md)).
 
 ## Periodic Electric-Field Relocation
 

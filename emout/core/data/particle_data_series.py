@@ -416,6 +416,9 @@ class ParticleSnapshot:
         -------
         ParticleData or functools.partial
         """
+        if name == "fields":
+            raise AttributeError(name)  # not set yet while copy or pickle rebuilds the snapshot
+
         # Direct component lookup
         if name in self.fields:
             return self.fields[name]

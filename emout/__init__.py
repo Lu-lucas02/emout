@@ -19,6 +19,7 @@ from . import article
 from .core import data
 from .core.data import ComponentValues, VectorData, VectorData2d, VectorData3d
 from .core.facade import Emout
+from .core.live import LiveData
 from .local_data_policy import (
     LocalDataAccessDisabledError,
     disable_local_data_access,

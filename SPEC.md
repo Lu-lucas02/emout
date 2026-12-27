@@ -77,7 +77,15 @@
 - 軸順序は `t, z, y, x` を前提
 - 追加ディレクトリは `chain()` で時系列連結
 
-### 3.4 `InpFile`
+### 3.4 `LiveData`
+
+- `emout.LiveData(name)` は、EMSES の `[export]` が送るデータを計算中に受け取る（`cotocoa` が要る任意の機能）。
+- 格子の断面・範囲は `Data1d`〜`Data3d`、粒子は `ParticleSnapshot` で、保存済みの出力の切り出しと型・軸・単位が一致する。
+  切り出しで表せない値（点、線、全体の縮約）は `LiveValues`。
+- 時間軸 `t` は HDF5 の出力番号（`step / ifdiag`）で、出力しない step では小数になる。
+- `break` では計算を止めず、`with` の外へ出た例外はジョブ全体を止める。
+
+### 3.5 `InpFile`
 
 - `inp["group"]["name"]` と `inp["name"]`（グループ省略）をサポート
 - `inp.group.name` 形式の属性アクセスをサポート

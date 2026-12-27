@@ -136,6 +136,7 @@ See [docs/skills-guide.en.md](docs/skills-guide.en.md) for detailed skill select
 - `plotting.ja.md` / `plotting.md`
 - `pyvista.ja.md` / `pyvista.md`
 - `animation.ja.md` / `animation.md`
+- `live.ja.md` / `live.md`
 - `article.ja.md` / `article.md`
 - `inp.ja.md` / `inp.md`
 - `units.ja.md` / `units.md`

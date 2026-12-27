@@ -16,6 +16,7 @@ emout is:
 - 1D / 2D / 3D plotting that auto-selects the right view from data dimensionality
 - an EMSES ⇄ SI unit conversion system driven by the `!!key dx=...,to_c=...` header (30+ quantities)
 - a Python-native interface to EMSES `finbound` boundary geometry
+- `LiveData`, which receives data from a running EMSES simulation in the same types as saved output
 
 ---
 
@@ -126,6 +127,7 @@ See the user guide for detailed usage of each feature.
 | **Boundary meshes** | `data.boundaries.mesh()`, overlay on `plot_surfaces` | [→ Boundaries](https://nkzono99.github.io/emout/guide/boundaries.html) |
 | **Backtrace** | `data.trace.forward(...)`, `data.backtrace.get_probabilities(...)` | [→ Backtrace](https://nkzono99.github.io/emout/guide/backtrace.html) |
 | **3D (PyVista)** | `plot3d(mode="box"/"stream"/"quiver")` | [→ PyVista Visualization](https://nkzono99.github.io/emout/guide/pyvista.html) |
+| **Running simulations** | `emout.LiveData("viewer")` receives data from a running EMSES in the types of saved output | [→ Data of a Running Simulation](https://nkzono99.github.io/emout/guide/live.html) |
 
 ---
 
@@ -169,6 +171,16 @@ data.phisp[-1].plot_surfaces(               # overlay on field
 ```python
 p4 = data.p4                               # species 4
 p4.vx[0].val_si.to_series().hist(bins=200)  # velocity distribution
+```
+
+### Data of a running simulation
+
+Receive the quantities chosen in `[export]` of `plasma.toml` while the simulation runs (needs [CoToCoA](https://github.com/Nkzono99/cotocoa)).
+
+```python
+with emout.LiveData("viewer") as data:       # Program name in [export.programs]
+    for frame in data.stream("phi"):          # Data2d for selection = { z = 64 }
+        frame.plot(savefilename=f"phi_{frame.step:08d}.png")
 ```
 
 <details>

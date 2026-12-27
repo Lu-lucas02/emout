@@ -136,6 +136,7 @@ emout repo の `.claude/skills/` は開発者向けの project-local skill で�
 - `plotting.ja.md` / `plotting.md`
 - `pyvista.ja.md` / `pyvista.md`
 - `animation.ja.md` / `animation.md`
+- `live.ja.md` / `live.md`
 - `article.ja.md` / `article.md`
 - `inp.ja.md` / `inp.md`
 - `units.ja.md` / `units.md`

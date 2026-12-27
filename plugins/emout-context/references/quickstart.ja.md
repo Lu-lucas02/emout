@@ -41,7 +41,10 @@ HDF5 由来の各属性は時系列オブジェクトで、タイムステップ
 len(data.phisp)       # タイムステップ数
 data.phisp[0].shape   # (nz, ny, nx)
 data.phisp[-1]        # 最終ステップ
+data.phisp[-1].step   # 計算の step 番号（時刻 [s] は .t_si）
 ```
+
+計算中のデータも同じ型で受け取れます（[計算中のデータ](live.ja.md)）。
 
 ## 周期電場の再配置
 

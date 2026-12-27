@@ -32,6 +32,14 @@ emout.core.facade module
    :show-inheritance:
    :undoc-members:
 
+emout.core.live module
+-----------------------
+
+.. automodule:: emout.core.live
+   :members:
+   :show-inheritance:
+   :undoc-members:
+
 emout.core.units module
 ------------------------
 
