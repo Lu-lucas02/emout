@@ -252,6 +252,19 @@ def wave(now):
 
 An axis of length 1 repeats its value.
 
+With a `selection` in `[[export.inputs]]`, only that part of the grid is computed and sent. `now.x`, `now.y` and `now.z` then have
+only the selected grid points, so the function above gives the values of the part as it is.
+
+```toml
+[[export.inputs]]
+from = "model.wave"
+to = "phisp"
+selection = {z = [0, 20]}      # both ends included; nothing is added elsewhere
+```
+
+- The potential is 0 outside the part. Return one that falls to 0 at the edges, or a strong field appears there.
+- An axis at a single point (`y = 16`) is not in `now.axes`, and the array to return does not have it.
+
 ## One Frame on Several Processes
 
 With `LiveData` and `ranks` of 2 or more, every rank gets the same data. `data.comm` is an mpi4py communicator of
