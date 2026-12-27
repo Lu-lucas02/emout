@@ -203,6 +203,55 @@ ranks = 5
 The rules for registering, and the number of frames that may wait (`queue`), are those of
 [App in CoToCoA](https://github.com/Nkzono99/cotocoa/blob/main/docs/APP.md).
 
+## Values for the Simulation
+
+EMSES can use an external electric or magnetic field that another program computes for each step
+([EMSES documentation](https://github.com/Nkzono99/MPIEMSES3D/blob/main/docs/DataExport.en.md)). Give `@app.provide` the
+name that `[[export.inputs]]` of `plasma.toml` has, and return the value.
+
+```toml
+[[export.inputs]]
+from = "model.wave"
+to = "e0"
+```
+
+```python
+import numpy as np
+import emout
+
+app = emout.LiveApp("model")
+
+@app.provide("wave")
+def wave(now):
+    t = app.unit.t.reverse(now.time)                       # [s]
+    ex = 10.0 * np.cos(2 * np.pi * 1e4 * t)                # [V/m]
+    return app.unit.E.trans(np.array([ex, 0.0, 0.0]))      # In EMSES units
+
+app.run()
+```
+
+- **The value is in EMSES units.** `app.unit.E.trans(...)` converts from SI (`app.unit.B.trans(...)` for a magnetic field).
+- `now.step` and `now.time` (EMSES units) are the step and the time for which the value is used, and `now.shape` is the
+  shape of the array to return.
+- To use data that the simulation sent, mark methods of a class with `@app.on` and `@app.provide`. When the `provide` method
+  is called, the `on` methods have had all data of the steps before.
+- A name that is registered but not connected in `plasma.toml` stops the job with a message that has the name.
+- `LiveData` cannot answer.
+
+A field that varies in space is a potential on the grid points (`to = "phisp"`) or components of the fields (`ex` and so on).
+`now.x`, `now.y` and `now.z` are the positions of the grid points in grid units, and `now.axes` is the order of the axes of
+the array to return.
+
+```python
+@app.provide("wave")                                        # to = "phisp"
+def wave(now):
+    z = app.unit.length.reverse(now.z)                     # [m]
+    phi = 0.1 * np.sin(2 * np.pi * z / 5.0)                # [V]
+    return app.unit.phi.trans(phi)[None, None, :]          # (x, y, z)
+```
+
+An axis of length 1 repeats its value.
+
 ## One Frame on Several Processes
 
 With `LiveData` and `ranks` of 2 or more, every rank gets the same data. `data.comm` is an mpi4py communicator of
