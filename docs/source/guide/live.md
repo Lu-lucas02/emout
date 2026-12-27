@@ -9,11 +9,10 @@ The same analysis function works on data of the running simulation and on saved 
 - Python 3.10 or later and [CoToCoA](https://github.com/Nkzono99/cotocoa) 0.4.0 or later, which carries the data (it is not on PyPI; install it from GitHub)
 
 ```bash
-pip install git+https://github.com/Nkzono99/cotocoa.git
-export COTOCOA_LIBRARY=/path/to/cotocoa/build/libcotocoa.so
+MPICC=mpicc pip install git+https://github.com/Nkzono99/cotocoa.git
 ```
 
-Build `libcotocoa.so` and mpi4py with the MPI that EMSES uses. See
+`MPICC` is the compiler wrapper of the MPI that EMSES uses (`mpiicc` for Intel MPI). mpi4py has to use the same MPI. See
 [Installing CoToCoA](https://github.com/Nkzono99/cotocoa/blob/main/docs/INSTALL.md) for the steps.
 
 ## Quick Start
@@ -139,7 +138,7 @@ with emout.LiveData("viewer") as data:
 ## Keeping the Simulation Going
 
 - **EMSES waits for slow processing.** The work on one frame counts as done when the `for` loop asks for the next.
-  Raise `every`, or do heavy work outside the `with` block.
+  Raise `every`, or do heavy work [in several processes](#several-processes-emout-liveapp).
 - **EMSES goes on after `break`.** Leaving the `with` block receives and drops the rest of the data, so the line
   after `with` runs once the simulation has ended. Calling `stream()` again inside `with` continues where the loop stopped.
 - **An exception that leaves the `with` block stops the whole job, including EMSES.** Use `try` / `except` inside the loop
@@ -154,9 +153,59 @@ with emout.LiveData("viewer") as data:
             print(f"step {frame.step}: {error}")
 ```
 
-## Analysis on Several Processes
+## Several processes (`emout.LiveApp`)
 
-With `ranks` of 2 or more, every rank gets the same data. `data.comm` is an mpi4py communicator of
+Use `LiveApp` when plots or analysis cannot keep up with the simulation. You write functions and classes and register them,
+and the frames are distributed over the processes of the program. The same script gives the same result with `ranks` of 1 or 8.
+
+```python
+import emout
+
+app = emout.LiveApp("viewer")            # Same arguments as LiveData
+
+@app.each("phi")                         # Any free process, several steps at the same time
+def draw(frame):
+    frame.plot(savefilename=f"phi_{frame.step:08d}.png")
+
+@app.register                            # One object in one process, until the end
+class History:
+    def __init__(self):
+        self.times, self.tops = [], []
+
+    @app.on("top")                       # In the order of the steps
+    def add(self, frame):
+        self.times.append(app.unit.t.reverse(frame.time))
+        self.tops.append(float(frame.val_si))
+
+    def finish(self):                    # Once, after the last step
+        print(max(self.tops))
+
+app.run()
+```
+
+To use more processes, change `ranks` in `plasma.toml` and add as many processes to the job.
+With 2 or more, one process only receives and the others do the work.
+
+```toml
+[export.programs.viewer]
+command = "python viewer.py"
+ranks = 5
+```
+
+- **Heavy work on a single step goes into a function** with `@app.each`. Free processes handle different steps at the same time.
+- **Work that needs earlier steps goes into a class.** There is one object, called in the order of the steps, so values can stay in `self`.
+  Only between a quantity with a `trigger` and one without, the order is not fixed.
+- To collect the results of a function in a class, pass the function, as in `@app.on(draw)`. The method gets `(step, returned value)` in the order of the steps.
+- With two or more ports, as in `@app.each("ex", "ez")` or `@app.on("ex", "ez")`, the call waits until the frames of the same step are there.
+- Every process runs the lines before `app.run()`, and only one returns from it. Preparations that must happen once go into `__init__`.
+- An exception in a function or method ends the whole job, including EMSES.
+
+The rules for registering, and the number of frames that may wait (`queue`), are those of
+[App in CoToCoA](https://github.com/Nkzono99/cotocoa/blob/main/docs/APP.md).
+
+## One Frame on Several Processes
+
+With `LiveData` and `ranks` of 2 or more, every rank gets the same data. `data.comm` is an mpi4py communicator of
 the ranks of this program only. Run the same loop on all ranks, and `break` at the same place.
 
 ```python

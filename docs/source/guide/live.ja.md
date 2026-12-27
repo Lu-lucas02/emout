@@ -9,11 +9,10 @@
 - Python 3.10 以上と、受け取りに使う [CoToCoA](https://github.com/Nkzono99/cotocoa) 0.4.0 以上（PyPI には無いので GitHub から入れます）
 
 ```bash
-pip install git+https://github.com/Nkzono99/cotocoa.git
-export COTOCOA_LIBRARY=/path/to/cotocoa/build/libcotocoa.so
+MPICC=mpicc pip install git+https://github.com/Nkzono99/cotocoa.git
 ```
 
-`libcotocoa.so` と mpi4py は、EMSES と同じ MPI でビルドします。手順は
+`MPICC` には、EMSES と同じ MPI のコンパイララッパーを書きます（Intel MPI では `mpiicc`）。mpi4py も同じ MPI を使います。詳しくは
 [CoToCoA のインストール](https://github.com/Nkzono99/cotocoa/blob/main/docs/INSTALL.md)を見てください。
 
 ## クイックスタート
@@ -139,7 +138,7 @@ with emout.LiveData("viewer") as data:
 ## EMSES を待たせない・止めない
 
 - **処理が遅いと EMSES が待ちます。** 1 つ分の処理は、`for` ループが次へ進むときに終わったことになります。
-  重い処理は `every` を大きくするか、`with` の外で行ってください。
+  重い処理は `every` を大きくするか、[複数のプロセス](#複数のプロセスで処理する-emout-liveapp)で行ってください。
 - **`break` しても EMSES は続きます。** `with` を抜けるときに残りのデータを受け取って捨てるので、
   `with` の次の行へ進むのは計算が終わった後です。`with` の中でもう一度 `stream()` を呼ぶと、続きから受け取ります。
 - **例外が `with` の外へ出ると、EMSES を含むジョブ全体が止まります。** 描画の失敗などで計算を止めたくない処理は、
@@ -154,9 +153,59 @@ with emout.LiveData("viewer") as data:
             print(f"step {frame.step}: {error}")
 ```
 
-## 複数プロセスで解析する
+## 複数のプロセスで処理する（`emout.LiveApp`）
 
-`ranks` を 2 以上にすると、すべての rank に同じデータが届きます。`data.comm` は、このプログラムの rank だけを含む
+描画や解析が計算に追いつかないときは、`LiveApp` を使います。処理を関数やクラスに書いて登録すると、
+受け手のプロセスへの割り振りは自動で行われます。`ranks` が 1 でも 8 でも、同じスクリプトが同じ結果になります。
+
+```python
+import emout
+
+app = emout.LiveApp("viewer")            # Same arguments as LiveData
+
+@app.each("phi")                         # Any free process, several steps at the same time
+def draw(frame):
+    frame.plot(savefilename=f"phi_{frame.step:08d}.png")
+
+@app.register                            # One object in one process, until the end
+class History:
+    def __init__(self):
+        self.times, self.tops = [], []
+
+    @app.on("top")                       # In the order of the steps
+    def add(self, frame):
+        self.times.append(app.unit.t.reverse(frame.time))
+        self.tops.append(float(frame.val_si))
+
+    def finish(self):                    # Once, after the last step
+        print(max(self.tops))
+
+app.run()
+```
+
+プロセスを増やすには、`plasma.toml` の `ranks` を変え、ジョブのプロセス数も同じだけ増やします。
+2 以上では、1 つが受け取りに専念し、残りが処理します。
+
+```toml
+[export.programs.viewer]
+command = "python viewer.py"
+ranks = 5
+```
+
+- **その step だけで終わる重い処理は `@app.each` の関数**に書きます。空いているプロセスが、別々の step を同時に処理します。
+- **前の step の値を使う処理はクラス**に書きます。object は 1 つだけ作られ、step の順に呼ばれるので、`self` に値を残せます。
+  1 つのクラスで `trigger` の付いた量と付いていない量を受け取るときは、その 2 つの間の順だけは決まっていません。
+- 関数の結果をクラスで集めるには、`@app.on(draw)` のように関数を渡します。メソッドは `(step, 戻り値)` を step の順に受け取ります。
+- `@app.each("ex", "ez")`、`@app.on("ex", "ez")` のように port を 2 つ以上書くと、同じ step の分がそろってから呼ばれます。
+- `app.run()` より前の行は全プロセスが実行し、`app.run()` から戻るのは 1 プロセスだけです。1 回だけ行う準備は `__init__` に書きます。
+- 関数やメソッドの中の例外は、EMSES を含むジョブ全体を止めます。
+
+登録の決まりと、計算を待たせずに溜めておける数（`queue`）は、
+[CoToCoA の App](https://github.com/Nkzono99/cotocoa/blob/main/docs/APP.md) と同じです。
+
+## 1 つのデータを複数プロセスで分担する
+
+`LiveData` では、`ranks` を 2 以上にすると、すべての rank に同じデータが届きます。`data.comm` は、このプログラムの rank だけを含む
 mpi4py の communicator です。すべての rank で同じループを回し、`break` も同じ所で行ってください。
 
 ```python

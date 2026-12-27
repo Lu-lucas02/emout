@@ -12,7 +12,7 @@ agent 向けの入口はこの `AGENTS.md`。`CLAUDE.md` は `@AGENTS.md` の 1 
 |------|------|
 | `emout/core/facade.py`, `emout/core/io/` | I/O & Facade |
 | `emout/core/data/` | データモデル |
-| `emout/core/live.py` | 計算中のデータの受け取り（`LiveData`、CoToCoA 経由。任意の依存） |
+| `emout/core/live.py` | 計算中のデータの受け取り（`LiveData`・`LiveApp`、CoToCoA 経由。任意の依存） |
 | `emout/plot/` (`surface_cut/` 含む) | 可視化・メッシュ境界描画 |
 | `emout/core/boundaries/` | MPIEMSES finbound 境界モデル |
 | `emout/utils/emsesinp.py`, `emout/utils/units.py` | 入力パラメータ・単位系 |
