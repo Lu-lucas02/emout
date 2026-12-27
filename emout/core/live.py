@@ -5,7 +5,8 @@ sends to a Python program, through the CoToCoA library. Slices of the grid
 arrive as :class:`~emout.core.data.data.Data1d` to ``Data3d`` and particles as
 ``ParticleSnapshot``, so the same analysis works during and after the
 simulation. Values that are not a slice of the grid arrive as
-:class:`LiveValues`.
+:class:`LiveValues`. :class:`LiveApp` gives the same data to functions and
+objects, which it distributes over the processes of the program.
 """
 
 from __future__ import annotations
@@ -13,7 +14,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, Iterator, Optional, Union
+from typing import Any, Callable, Dict, Iterator, Optional, Union
 
 import numpy as np
 
@@ -100,43 +101,16 @@ class LiveValues:
         return self.axisunit.reverse(self.z)
 
 
-class LiveData:
-    """Receive the data of a running simulation.
+class _LiveInput:
+    """The input file of the running simulation, and frames made from messages."""
 
-    The simulation waits for a program that takes its data, so leaving the
-    ``with`` block normally receives and drops what is still to come, and an
-    exception that leaves it ends the whole job.
-
-    Parameters
-    ----------
-    name : str
-        Name of this program in ``[export.programs]``.
-    directory : Path or str, optional
-        Directory of the input file.
-    inpfilename, input_path : Path or str, optional
-        Input file, found in the same way as by :class:`~emout.Emout`.
-
-    Examples
-    --------
-    >>> with emout.LiveData("viewer") as data:
-    ...     for frame in data.stream("phi"):
-    ...         frame.plot(savefilename=f"phi_{frame.step:08d}.png")
-    """
-
-    def __init__(
-        self,
-        name: str,
-        directory: Union[Path, str] = "./",
-        *,
-        inpfilename: Union[Path, str] = "plasma.inp",
-        input_path: Union[Path, str, None] = None,
-    ):
+    def __init__(self, name: str, directory, inpfilename, input_path):
         try:
-            from cotocoa import Context
+            import cotocoa  # noqa: F401
         except ImportError as exc:
             raise ImportError(
-                "emout.LiveData needs cotocoa 0.4.0 or later (Python 3.10 or later), which is not on PyPI: "
-                "pip install git+https://github.com/Nkzono99/cotocoa.git"
+                f"emout.{type(self).__name__} needs cotocoa 0.4.0 or later (Python 3.10 or later), "
+                "which is not on PyPI: pip install git+https://github.com/Nkzono99/cotocoa.git"
             ) from exc
 
         self.name = name
@@ -146,8 +120,6 @@ class LiveData:
                 f"No input file of the simulation in {self._inspector._input_directory}; give directory or input_path"
             )
         self._loader = GridDataLoader(self._inspector, Emout.name2unit)
-        self._context = Context(name)
-        self._message = None
 
     @property
     def inp(self):
@@ -158,55 +130,6 @@ class LiveData:
     def unit(self):
         """Unit translators, as ``Emout.unit``."""
         return self._inspector.unit
-
-    @property
-    def comm(self):
-        """The mpi4py communicator of the ranks of this program."""
-        return self._context.comm
-
-    def __enter__(self) -> "LiveData":
-        self._context.open()
-        return self
-
-    def __exit__(self, exc_type, exc, tb) -> None:
-        if exc_type is None:
-            self._complete()
-            for message in self._context.receive():
-                message.complete()
-        self._context.__exit__(exc_type, exc, tb)  # an exception is shown and ends the job here
-
-    def stream(self, port: Optional[str] = None) -> Iterator:
-        """Iterate over the data as it arrives, until the simulation ends.
-
-        A frame returns to the simulation when the loop asks for the next one.
-        A frame that ``break`` leaves returns at the next ``stream()`` or at the
-        end of the ``with`` block. All ranks of this program get every frame
-        and must run the same loop.
-
-        Parameters
-        ----------
-        port : str, optional
-            Port to receive. Leave it out if this program has several ports,
-            and tell the frames apart by ``frame.port``.
-
-        Yields
-        ------
-        Data, ParticleSnapshot or LiveValues
-            One frame with ``name``, ``step``, ``time`` and ``port``. It may be
-            kept and changed.
-        """
-        self._complete()
-        for message in self._context.receive(port):
-            self._message = message
-            yield self._frame(message)
-            self._complete()
-
-    def _complete(self) -> None:
-        # Not when the generator is closed: that also happens while an exception
-        # leaves the loop, and complete() waits for the other ranks.
-        message, self._message = self._message, None
-        if message is not None:
-            message.complete()
 
     def _frame(self, message):
         name = self._quantity(message)
@@ -277,3 +200,179 @@ class LiveData:
         frame._mark_values_derived()  # there is no file to read them from again
         frame.port, frame.reduce = message.port, message.reduce
         return frame
+
+
+class LiveData(_LiveInput):
+    """Receive the data of a running simulation.
+
+    The simulation waits for a program that takes its data, so leaving the
+    ``with`` block normally receives and drops what is still to come, and an
+    exception that leaves it ends the whole job.
+
+    Parameters
+    ----------
+    name : str
+        Name of this program in ``[export.programs]``.
+    directory : Path or str, optional
+        Directory of the input file.
+    inpfilename, input_path : Path or str, optional
+        Input file, found in the same way as by :class:`~emout.Emout`.
+
+    Examples
+    --------
+    >>> with emout.LiveData("viewer") as data:
+    ...     for frame in data.stream("phi"):
+    ...         frame.plot(savefilename=f"phi_{frame.step:08d}.png")
+    """
+
+    def __init__(
+        self,
+        name: str,
+        directory: Union[Path, str] = "./",
+        *,
+        inpfilename: Union[Path, str] = "plasma.inp",
+        input_path: Union[Path, str, None] = None,
+    ):
+        super().__init__(name, directory, inpfilename, input_path)
+        from cotocoa import Context
+
+        self._context = Context(name)
+        self._message = None
+
+    @property
+    def comm(self):
+        """The mpi4py communicator of the ranks of this program."""
+        return self._context.comm
+
+    def __enter__(self) -> "LiveData":
+        self._context.open()
+        return self
+
+    def __exit__(self, exc_type, exc, tb) -> None:
+        if exc_type is None:
+            self._complete()
+            for message in self._context.receive():
+                message.complete()
+        self._context.__exit__(exc_type, exc, tb)  # an exception is shown and ends the job here
+
+    def stream(self, port: Optional[str] = None) -> Iterator:
+        """Iterate over the data as it arrives, until the simulation ends.
+
+        A frame returns to the simulation when the loop asks for the next one.
+        A frame that ``break`` leaves returns at the next ``stream()`` or at the
+        end of the ``with`` block. All ranks of this program get every frame
+        and must run the same loop.
+
+        Parameters
+        ----------
+        port : str, optional
+            Port to receive. Leave it out if this program has several ports,
+            and tell the frames apart by ``frame.port``.
+
+        Yields
+        ------
+        Data, ParticleSnapshot or LiveValues
+            One frame with ``name``, ``step``, ``time`` and ``port``. It may be
+            kept and changed.
+        """
+        self._complete()
+        for message in self._context.receive(port):
+            self._message = message
+            yield self._frame(message)
+            self._complete()
+
+    def _complete(self) -> None:
+        # Not when the generator is closed: that also happens while an exception
+        # leaves the loop, and complete() waits for the other ranks.
+        message, self._message = self._message, None
+        if message is not None:
+            message.complete()
+
+
+class LiveApp(_LiveInput):
+    """Handle the data of a running simulation with functions and objects.
+
+    The script is written as if the program were one process. With ``ranks``
+    of 2 or more in ``[export.programs]``, one process receives and hands the
+    frames to the others: a function runs in whichever process is free, and an
+    object of a registered class stays in one process and gets its frames in
+    the order of the steps, so it can keep values from one step to the next.
+    An exception in a handler ends the whole job.
+
+    Parameters
+    ----------
+    name : str
+        Name of this program in ``[export.programs]``.
+    directory, inpfilename, input_path : Path or str, optional
+        Input file, as for :class:`LiveData`.
+    queue : int, optional
+        Number of frames that may wait for each process before the simulation
+        has to wait.
+
+    Examples
+    --------
+    >>> app = emout.LiveApp("viewer")
+    >>> @app.each("phi")
+    ... def draw(frame):
+    ...     frame.plot(savefilename=f"phi_{frame.step:08d}.png")
+    >>> app.run()
+    """
+
+    def __init__(
+        self,
+        name: str,
+        directory: Union[Path, str] = "./",
+        *,
+        inpfilename: Union[Path, str] = "plasma.inp",
+        input_path: Union[Path, str, None] = None,
+        queue: int = 2,
+    ):
+        super().__init__(name, directory, inpfilename, input_path)
+        try:
+            from cotocoa import App
+        except ImportError as exc:
+            raise ImportError(
+                "emout.LiveApp needs a newer cotocoa: "
+                "pip install --force-reinstall --no-deps git+https://github.com/Nkzono99/cotocoa.git"
+            ) from exc
+        self._app = App(name, frame=self._frame, queue=queue)
+
+    def each(self, *ports: str) -> Callable:
+        """Register a function for the frames of a port, as a decorator.
+
+        Frames of different steps are handled at the same time and in any
+        order. With several ports, the function gets one frame of each for the
+        same step.
+        """
+        return self._app.each(*ports)
+
+    def register(self, cls: type, *args, **kwargs) -> type:
+        """Register a class, whose object is made with the other arguments in one process.
+
+        Its method ``finish``, if there is one, is called at the end.
+        """
+        return self._app.register(cls, *args, **kwargs)
+
+    def on(self, *sources) -> Callable:
+        """Mark a method of a registered class, as a decorator.
+
+        Parameters
+        ----------
+        *sources : str or callable
+            Names of ports: the method gets one frame of each for the same
+            step. Or one function that was registered with :meth:`each`: the
+            method gets the step and what the function returned.
+        """
+        return self._app.on(*sources)
+
+    def run(self) -> list:
+        """Handle everything until the simulation ends.
+
+        Only one process returns; the others end here.
+
+        Returns
+        -------
+        list
+            What ``finish`` of each registered object returned.
+        """
+        return self._app.run()

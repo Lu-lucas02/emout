@@ -181,6 +181,9 @@ with emout.LiveData("viewer") as data:       # Program name in [export.programs]
         frame.plot(savefilename=f"phi_{frame.step:08d}.png")
 ```
 
+重い処理を複数のプロセスで進めたり、前の step の値を使ったりするときは、`emout.LiveApp` に関数やクラスを登録します
+（[計算中のデータ](docs/source/guide/live.ja.md)）。
+
 <details>
 <summary>追加出力の結合 / 入出力パスの分離</summary>
 

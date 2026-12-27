@@ -77,13 +77,15 @@
 - 軸順序は `t, z, y, x` を前提
 - 追加ディレクトリは `chain()` で時系列連結
 
-### 3.4 `LiveData`
+### 3.4 `LiveData`・`LiveApp`
 
 - `emout.LiveData(name)` は、EMSES の `[export]` が送るデータを計算中に受け取る（`cotocoa` が要る任意の機能）。
 - 格子の断面・範囲は `Data1d`〜`Data3d`、粒子は `ParticleSnapshot` で、保存済みの出力の切り出しと型・軸・単位が一致する。
   切り出しで表せない値（点、線、全体の縮約）は `LiveValues`。
 - 時間軸 `t` は HDF5 の出力番号（`step / ifdiag`）で、出力しない step では小数になる。
 - `break` では計算を止めず、`with` の外へ出た例外はジョブ全体を止める。
+- `emout.LiveApp(name)` は、同じ frame を登録した関数とクラスに渡す。受け手のプロセス数によらず、クラスの object は 1 つで、
+  step の順に呼ばれ、`run()` から戻るのは 1 プロセスだけ。
 
 ### 3.5 `InpFile`
 

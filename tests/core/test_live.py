@@ -149,8 +149,35 @@ def cotocoa(monkeypatch):
             assert not self.left and self.active.completed, "close before the end of the stream"
             state.closed += 1
 
+    class App:
+        """One process; the real one with several is tested in cotocoa."""
+
+        def __init__(self, name, *, frame, queue):
+            self.name, self.frame, self.queue, self.handlers = name, frame, queue, []
+
+        def each(self, *ports):
+            return lambda function: self.handlers.append((ports, function)) or function
+
+        @staticmethod
+        def on(*sources):
+            return lambda method: setattr(method, "sources", sources) or method
+
+        def register(self, cls, *args, **kwargs):
+            made = cls(*args, **kwargs)
+            self.object = made
+            self.handlers += [(m.sources, m) for m in map(made.__getattribute__, dir(made)) if hasattr(m, "sources")]
+            return cls
+
+        def run(self):
+            for message in state.messages:
+                for ports, handler in self.handlers:
+                    if message.port in ports:
+                        handler(self.frame(message))
+                message.complete()
+            return [self.object.finish()]
+
     module = ModuleType("cotocoa")
-    module.Context = Context
+    module.Context, module.App = Context, App
     monkeypatch.setitem(sys.modules, "cotocoa", module)
     return state
 
@@ -416,6 +443,46 @@ def test_missing_cotocoa(run, monkeypatch):
     monkeypatch.setitem(sys.modules, "cotocoa", None)
     with pytest.raises(ImportError, match="github.com/Nkzono99/cotocoa"):
         emout.LiveData("viewer")
+
+
+def test_app_gives_the_frames_of_live_data(run, cotocoa):
+    cotocoa.messages = [grid("phi", 10, select={"z": 2}), rows("electrons", 10), grid("phi", 20, select={"z": 2})]
+    app = emout.LiveApp("viewer", queue=3)
+    assert app._app.name == "viewer" and app._app.queue == 3 and app.inp.nx == NX and app.unit is not None
+    drawn = []
+
+    @app.each("phi")
+    def draw(frame):
+        drawn.append(frame)
+
+    @app.register
+    class History:
+        def __init__(self):
+            self.frames = []
+
+        @app.on("phi")
+        def plane(self, frame):
+            frame[:] = 0  # its own copy
+            self.frames.append(frame.step)
+
+        @app.on("electrons")
+        def electrons(self, frame):
+            self.frames.append(len(frame.x.val_si.to_series()))
+
+        def finish(self):
+            return self.frames
+
+    assert app.run() == [[10, len(IDS), 20]]
+    saved = emout.Emout(run).phisp
+    for frame, index in zip(drawn, (1, 2)):
+        assert_same_data(frame, saved[index, 2])
+
+
+def test_app_needs_a_cotocoa_that_has_it(run, cotocoa, monkeypatch):
+    monkeypatch.delattr(sys.modules["cotocoa"], "App")
+    with pytest.raises(ImportError, match="newer cotocoa"):
+        emout.LiveApp("viewer")
+    assert emout.LiveData("viewer").name == "viewer"
 
 
 @pytest.mark.parametrize("line, interval", [("ifdiag = 5", 5), ("", 1), ("ifdiag = 0", 1)])

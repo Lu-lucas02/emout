@@ -183,6 +183,9 @@ with emout.LiveData("viewer") as data:       # Program name in [export.programs]
         frame.plot(savefilename=f"phi_{frame.step:08d}.png")
 ```
 
+To spread heavy work over several processes, or to use values of earlier steps, register functions and classes with
+`emout.LiveApp` ([Data of a Running Simulation](docs/source/guide/live.md)).
+
 <details>
 <summary>Appended outputs / input–output path separation</summary>
 
